@@ -15,6 +15,7 @@ from playlist.playlist_store import playlist_store, list_sessions, read_snapshot
 from pydantic import ValidationError
 from database import client
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import re
 import json
 import os
@@ -118,14 +119,67 @@ def lookup_with_api(video_id: str) -> dict | None:
     }
 
 
+def lookup_by_search(video_id: str) -> dict | None:
+    # A YouTube search for the link's video ID, the same kind of search as the Add page's "Search
+    # YouTube" box. YouTube often hides a video's length from servers on the video's own page, but
+    # its search results still show it. Only a result with exactly this ID is used, so it can never
+    # pick another video. Returns the same fields yt-dlp's lookup is read for, or None when the
+    # search fails, the video isn't in the results (say it's unlisted) or has no length (a live
+    # stream). Only used for the length: lookup_video still checks the link.
+    options = _yt_dlp_options()
+    # Flat: only the results page is read. The ID is in quotes so one starting with "-" isn't
+    # read as "leave out results with this word".
+    options["extract_flat"] = True
+    try:
+        results = _extract_info_with_auth_fallback(f'ytsearch{SEARCH_BY_ID_RESULT_COUNT}:"{video_id}"', options)
+    except Exception as error:
+        print(f"Song lookup {video_id}: the search for its ID failed ({type(error).__name__})", flush=True)
+        return None
+    for entry in (results or {}).get("entries") or []:
+        if not entry or entry.get("id") != video_id:
+            continue
+        if not entry.get("duration"):
+            return None
+        channel_id = entry.get("channel_id")
+        return {
+            "title": entry.get("title"),
+            "uploader": entry.get("channel") or entry.get("uploader"),
+            "duration": float(entry["duration"]),
+            "channel_url": entry.get("channel_url") or entry.get("uploader_url")
+            or (f"https://www.youtube.com/channel/{channel_id}" if channel_id else None),
+        }
+    return None
+
+
 def lookup_video(url: str, video_id: str) -> dict:
-    # The details for a song being added, trying in turn: yt-dlp, yt-dlp again with the cookies file
-    # (YTDLP_COOKIE_FILE, only if set), then yt-dlp's answer with no length (both refused, but it
-    # still read the title and channel from the page; all three in extract_video_info), YouTube's
-    # Data API (only with YOUTUBE_API_KEY), and finally nothing: an empty dict, so the song is added
-    # with the name the singer typed as its title and no channel or length (the YouTube window plays
-    # it by its ID anyway, and reports its length). Raises DownloadError for a video that doesn't
-    # exist or is age-restricted.
+    # The details for a song being added. Two lookups run at the same time:
+    # - The link, which decides whether the video can be added at all, trying in turn: yt-dlp,
+    #   yt-dlp again with the cookies file (YTDLP_COOKIE_FILE, only if set), then yt-dlp's answer
+    #   with no length (both refused, but it still read the title and channel from the page; those
+    #   three in extract_video_info), YouTube's Data API (only with YOUTUBE_API_KEY), and finally
+    #   nothing: an empty dict, so the song is added with the name the singer typed as its title
+    #   (the YouTube window plays it by its ID anyway, and reports its length). Raises
+    #   DownloadError for a video that doesn't exist or is age-restricted, which won't play.
+    # - A YouTube search for the link's video ID (lookup_by_search), whose length (and title and
+    #   channel, if the link got none) is used when the link's answer has no length. YouTube often
+    #   hides the length from servers on the video's page, but not in search results.
+    search = search_pool.submit(lookup_by_search, video_id)
+    info = lookup_link(url, video_id)
+    if has_length(info):
+        return info
+    try:
+        found = search.result(timeout=SEARCH_BY_ID_TIMEOUT_SECONDS)
+    except Exception:
+        found = None
+    if not found:
+        return info
+    print(f"Song lookup {video_id}: length found by searching YouTube for its ID", flush=True)
+    # The link's title and channel are kept when it has them; the search fills in the rest.
+    return {**found, **{key: value for key, value in info.items() if value}, "duration": found["duration"]}
+
+
+def lookup_link(url: str, video_id: str) -> dict:
+    # The link's part of lookup_video (see there).
     try:
         info = extract_video_info(url)
     except DownloadError as error:
@@ -256,6 +310,12 @@ blocked_col = client["blocked_song"]
 
 # How many videos a search on the Add page returns.
 SEARCH_RESULT_COUNT = 10
+# How many results a search for one video's ID reads; that video is nearly always the first.
+SEARCH_BY_ID_RESULT_COUNT = 5
+# How long adding a song waits for that search once the link's lookup is done.
+SEARCH_BY_ID_TIMEOUT_SECONDS = 15
+# Runs those searches alongside the link's lookup, so adding a song takes no longer.
+search_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="search-by-id")
 
 def search_videos(query: str) -> list[dict]:
     options = _yt_dlp_options()
