@@ -253,9 +253,13 @@ async def search_by_id_test() -> None:
     # that ID and a length, and uses that length when the link's lookup has none.
     from yt_dlp.utils import DownloadError
 
-    real = (routes.extract_video_info, routes.YoutubeDL)
+    real = (routes.extract_video_info, routes.YoutubeDL, routes.urlopen)
+    environment = {key: os.environ.get(key) for key in ("YOUTUBE_API_KEY", "YTDLP_COOKIE_FILE")}
     searches = []
     results = {}
+
+    def unexpected_urlopen(*args, **kwargs):
+        raise AssertionError("The search test must not make a network request")
 
     def entry(video_id, duration=233, **extra):
         return {"id": video_id, "title": f"Title of {video_id}", "channel": "Search channel",
@@ -275,6 +279,9 @@ async def search_by_id_test() -> None:
             return {"entries": results.get("answer", [])}
 
     try:
+        os.environ["YOUTUBE_API_KEY"] = ""
+        os.environ["YTDLP_COOKIE_FILE"] = ""
+        routes.urlopen = unexpected_urlopen
         routes.YoutubeDL = SearchYoutubeDL
         print("Searching YouTube for the link's video ID")
         results["answer"] = [entry("otherVideo1"), entry("-startsDash")]
@@ -351,8 +358,13 @@ async def search_by_id_test() -> None:
                   and not [song for song in store.songs if song.url_id == "routeAge001"],
                   "an age-restricted link gets the age-restricted message and isn't added")
     finally:
-        routes.extract_video_info, routes.YoutubeDL = real
+        routes.extract_video_info, routes.YoutubeDL, routes.urlopen = real
         routes.lookup_by_search = lambda video_id: None
+        for key, value in environment.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
 
 async def add_fallback_test() -> None:

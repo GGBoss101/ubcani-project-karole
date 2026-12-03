@@ -86,8 +86,13 @@ class BlockNote(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
+# A song being blocked. `delete` also takes it out of the queue; left out (as by a page still open on
+# the old version), it stays there.
+class BlockRequest(BlockNote):
+    delete: bool = False
+
 # A link to block, checked the same way as a link being added.
-class BlockInput(BlockNote):
+class BlockInput(BlockRequest):
     url: str = Field(max_length=100)
     url_id: str | None = None
     service: str | None = None

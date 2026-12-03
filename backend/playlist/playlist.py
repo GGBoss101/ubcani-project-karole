@@ -1,6 +1,7 @@
 from models import (
     BlockInput,
     BlockNote,
+    BlockRequest,
     PlaylistInput,
     NameInput,
     PlaylistEntry,
@@ -408,6 +409,23 @@ async def save_block(song: PlaylistEntry | BlockInput, note: str = "") -> None:
             upsert=True,
         )
 
+def remove_song(playlist_id: int, pause_before_songs: bool) -> PlaylistEntry | None:
+    before = current_p_id()
+    song = playlist_store.delete_song(playlist_id)
+    hold_new_song(before, pause_before_songs)
+    return song
+
+
+async def remove_blocked(service: str | None, url_id: str | None) -> bool:
+    # Run after the block is saved, as nobody can add the video from then on. Looked for by its video,
+    # so it's found wherever it was blocked from, and by now it may have been added or deleted.
+    pause_before_songs = (await read_queue_settings())["pause_before_songs"]
+    removed = False
+    while song := playlist_store.find_song_by_url(service, url_id):
+        remove_song(song.p_id, pause_before_songs)
+        removed = True
+    return removed
+
 @router.get("/search")
 async def search(q: str = Query(min_length=1, max_length=100)) -> list[dict]:
     try:
@@ -678,10 +696,7 @@ async def flush_playlist() -> dict[str, str]:
 
 @router.delete("/delete", dependencies=[Depends(require_admin)])
 async def delete(playlist_id: int) -> PlaylistEntry:
-    pause_before_songs = (await read_queue_settings())["pause_before_songs"]
-    before = current_p_id()
-    song = playlist_store.delete_song(playlist_id)
-    hold_new_song(before, pause_before_songs)
+    song = remove_song(playlist_id, (await read_queue_settings())["pause_before_songs"])
     if song is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -698,24 +713,29 @@ def find_queued_song(playlist_id: int) -> PlaylistEntry:
         )
     return playlist_store.songs[index]
 
-# Blocks a song in the queue without removing it: it stays and plays, but can't be added again.
+# Blocks a song in the queue. Without `delete` it stays and plays, but can't be added again.
 @router.post("/block", dependencies=[Depends(require_admin)])
-async def block(playlist_id: int, body: BlockNote | None = None) -> PlaylistEntry:
+async def block(playlist_id: int, body: BlockRequest | None = None) -> PlaylistEntry:
     song = find_queued_song(playlist_id)
-    await save_block(song, body.note if body else "")
+    body = body or BlockRequest()
+    # Blocked before it's deleted: if the database is down, the song isn't lost unblocked.
+    await save_block(song, body.note)
+    if body.delete:
+        await remove_blocked(song.service, song.url_id)
     return song
 
-# Blocks a video by its link, in the queue or not. A song already queued stays there.
+# Blocks a video by its link, in the queue or not.
 @router.post("/block_link", dependencies=[Depends(require_admin)])
-async def block_link(body: BlockInput) -> dict[str, str]:
-    if await find_block(body.service, body.url_id):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Song is already blocked")
+async def block_link(body: BlockInput) -> dict[str, str | bool]:
     queued = playlist_store.find_song_by_url(body.service, body.url_id)
-    if queued:
-        await save_block(queued, body.note)
-        return {"youtube_title": queued.youtube_title}
+    # One that's blocked but still queued can be blocked again to delete it.
+    if await find_block(body.service, body.url_id) and not (queued and body.delete):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Song is already blocked")
     # Blocked straight away, with the link as its title until the slow lookup finds the real one.
-    await save_block(body, body.note)
+    await save_block(queued or body, body.note)
+    deleted = body.delete and await remove_blocked(body.service, body.url_id)
+    if queued:
+        return {"youtube_title": queued.youtube_title, "deleted": deleted}
     try:
         video_info = await asyncio.to_thread(lookup_video, body.url, body.url_id)
     except Exception:
@@ -727,21 +747,12 @@ async def block_link(body: BlockInput) -> dict[str, str]:
         {"service": body.service, "url_id": body.url_id},
         {"$set": {"youtube_title": title, "duration": video_info.get("duration")}},
     )
-    return {"youtube_title": title}
+    return {"youtube_title": title, "deleted": deleted}
 
-# /block and /delete in one. /delete_too_long is its old name, kept for pages still open on the old version.
-@router.delete("/delete_and_block", dependencies=[Depends(require_admin)])
+# The old name of /block with `delete`, kept for pages still open on the old version.
 @router.delete("/delete_too_long", dependencies=[Depends(require_admin)])
-async def delete_and_block(playlist_id: int, body: BlockNote | None = None) -> PlaylistEntry:
-    song = find_queued_song(playlist_id)
-    # Blocked before it's deleted: if the database is down, the song isn't lost unblocked.
-    await save_block(song, body.note if body else "")
-    pause_before_songs = (await read_queue_settings())["pause_before_songs"]
-    before = current_p_id()
-    # Nothing to delete if someone else just did; it's blocked either way.
-    playlist_store.delete_song(playlist_id)
-    hold_new_song(before, pause_before_songs)
-    return song
+async def delete_too_long(playlist_id: int) -> PlaylistEntry:
+    return await block(playlist_id, BlockRequest(delete=True))
 
 @router.get("/blocked", dependencies=[Depends(require_admin)])
 async def get_blocked() -> list[dict]:
