@@ -162,6 +162,7 @@ const routes = {
         renumber();
         return [200, song];
     },
+    "GET /playlist/blocked": () => [200, []],
     "POST /playlist/keep": ({ query }) => {
         const song = songs.find((entry) => entry.p_id === Number(query.get("playlist_id")));
         if (!song) return [404, { detail: "Song not found" }];
