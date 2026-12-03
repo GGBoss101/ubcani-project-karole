@@ -10,20 +10,21 @@ import styles from "./dialog.module.css";
 // The same limit as the backend's BlockNote.
 const MAX_NOTE_LENGTH = 500;
 
-// onSubmit gets the reason typed, and throws an error with a message to show if it didn't work. That
+// The song is also deleted from the queue unless the switch is turned off. Pass inQueue only if it's
+// known to be there. onSubmit gets the reason typed and whether to delete it, and throws an error with a message to show if it didn't work. That
 // message goes to onError instead if the pop-up was closed before it came.
-export function BlockDialog({ song, alsoDelete = false, onSubmit, onError, onClose }) {
+export function BlockDialog({ song, inQueue = false, onSubmit, onError, onClose }) {
     const [note, setNote] = useState("");
+    const [alsoDelete, setAlsoDelete] = useState(true);
     const { busy, error, run } = useDialogAction({ onError, onClose });
-    const action = alsoDelete ? "Delete and block" : "Block";
 
     function submit(event) {
         event.preventDefault();
-        run(() => onSubmit(note.trim()));
+        run(() => onSubmit(note.trim(), alsoDelete));
     }
 
     return (
-        <Dialog title={action} subject={song} onClose={onClose}>
+        <Dialog title="Block" subject={song} onClose={onClose}>
             <form className={styles.form} onSubmit={submit}>
                 <label>
                     <span>Reason (optional, only admins see it)</span>
@@ -35,11 +36,21 @@ export function BlockDialog({ song, alsoDelete = false, onSubmit, onError, onClo
                         autoFocus
                     />
                 </label>
+                <button
+                    className={styles.toggle}
+                    type="button"
+                    role="switch"
+                    aria-checked={alsoDelete}
+                    onClick={() => setAlsoDelete(!alsoDelete)}
+                >
+                    <span className={styles.track}><span className={styles.thumb} /></span>
+                    {inQueue ? "Also delete it from the queue" : "Also delete it if it's in the queue"}
+                </button>
                 {error && <p className={`${shared.error} ${styles.error}`} role="alert">{error}</p>}
                 <div className={styles.actions}>
                     <button type="button" onClick={onClose}>Cancel</button>
-                    <button className={alsoDelete ? styles.danger : styles.warn} type="submit" disabled={busy}>
-                        {busy ? "Blocking..." : action}
+                    <button className={styles.warn} type="submit" disabled={busy}>
+                        {busy ? "Blocking..." : "Block"}
                     </button>
                 </div>
             </form>

@@ -45,7 +45,7 @@ export default function AdminPlaylist() {
     // Blocked songs, which can't be added again until unblocked: null until they load.
     const [blocked, setBlocked] = useState(null);
     const [blockedFailed, setBlockedFailed] = useState(false);
-    // The queued song being blocked, while its pop-up is open: { song, alsoDelete }.
+    // The queued song being blocked, while its pop-up is open.
     const [blockTarget, setBlockTarget] = useState(null);
     // What a pop-up is asking about, while one is open: ConfirmDialog's props.
     const [confirmation, setConfirmation] = useState(null);
@@ -256,27 +256,22 @@ export default function AdminPlaylist() {
                 : "This removes it from the queue. It can be added again.",
             action: "Delete",
             busyAction: "Deleting...",
+            tone: "danger",
             onConfirm: () => changePlaylist(`/playlist/delete?playlist_id=${song.p_id}`, { method: "DELETE" }),
         });
     }
 
-    // Both open the pop-up that asks for a reason; submitBlock then does it.
+    // Opens the pop-up that asks why and whether to delete it too; submitBlock then does it.
     function blockSong(song) {
         setOpenMenu(null);
-        setBlockTarget({ song, alsoDelete: false });
+        setBlockTarget(song);
     }
 
-    function deleteAndBlock(song) {
-        setOpenMenu(null);
-        setBlockTarget({ song, alsoDelete: true });
-    }
-
-    async function submitBlock(note) {
-        const { song, alsoDelete } = blockTarget;
-        await changePlaylist(`/playlist/${alsoDelete ? "delete_and_block" : "block"}?playlist_id=${song.p_id}`, {
-            method: alsoDelete ? "DELETE" : "POST",
+    async function submitBlock(note, alsoDelete) {
+        await changePlaylist(`/playlist/block?playlist_id=${blockTarget.p_id}`, {
+            method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ note }),
+            body: JSON.stringify({ note, delete: alsoDelete }),
         });
     }
 
@@ -433,15 +428,11 @@ export default function AdminPlaylist() {
                             which is over the limit.
                         </p>
                         <div className={styles.noticeActions}>
-                            <button onClick={() => deleteSong(song)} title="Deletes it; it can be added again">
-                                Delete
+                            <button onClick={() => blockSong(song)} title="Stops it from being added again">
+                                Block
                             </button>
-                            <button
-                                className={styles.danger}
-                                onClick={() => deleteAndBlock(song)}
-                                title="Deletes it and blocks it from being added again"
-                            >
-                                Delete and block
+                            <button className={styles.danger} onClick={() => deleteSong(song)} title="Deletes it; it can be added again">
+                                Delete
                             </button>
                             <button className={styles.neutral} onClick={() => updatePlaylist(`/playlist/keep?playlist_id=${song.p_id}`, { method: "POST" })}>
                                 Keep
@@ -590,14 +581,11 @@ export default function AdminPlaylist() {
                                         {findBlocked(song) ? (
                                             <button onClick={() => unblock(findBlocked(song))}>Unblock</button>
                                         ) : (
-                                            <button className={styles.warn} onClick={() => blockSong(song)} title="Stays in the queue, but can't be added again">
+                                            <button className={styles.warn} onClick={() => blockSong(song)} title="Stops it from being added again">
                                                 Block
                                             </button>
                                         )}
-                                        <button className={styles.warn} onClick={() => deleteSong(song)}>Delete</button>
-                                        {!findBlocked(song) && (
-                                            <button className={styles.delete} onClick={() => deleteAndBlock(song)}>Delete and block</button>
-                                        )}
+                                        <button className={styles.delete} onClick={() => deleteSong(song)}>Delete</button>
                                     </div>
                                 )}
                                         </td>
@@ -665,8 +653,8 @@ export default function AdminPlaylist() {
             </section>
             {blockTarget && (
                 <BlockDialog
-                    song={blockTarget.song.youtube_title}
-                    alsoDelete={blockTarget.alsoDelete}
+                    song={blockTarget.youtube_title}
+                    inQueue
                     onSubmit={submitBlock}
                     onError={setError}
                     onClose={() => setBlockTarget(null)}

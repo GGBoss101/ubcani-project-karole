@@ -139,14 +139,15 @@ scripts/sample-backend.mjs      Stand-in backend with fake data, for working wit
   the queue is closed, but the backend enforces the restriction.
 
 - **Blocking songs.** A blocked song can't be added to the queue, whichever link to that video is
-  used (another upload of the same song is a different video). Deleting and blocking are separate,
-  on Admin → Playlist:
-  - **Delete** (the song's "..." menu): removes it; it can be added again.
-  - **Block** ("..." menu): it stays in the queue and plays, but can't be added again.
-  - **Delete and block** ("..." menu, or the warning above the queue when a song is too long): both.
-  - **Block a song that isn't in the queue:** in the "Blocked songs" box below the queue, search
-    YouTube and pick the video (as on the Add page) or paste its link, then press Block. Its title
-    is looked up; if that fails, the list shows the link.
+  used (another upload of the same song is a different video). On Admin → Playlist:
+  - **Block** (the song's "..." menu, or the warning above the queue when a song is too long): it can't
+    be added again, and it's deleted from the queue. To let it stay and play, turn off "Also delete it
+    from the queue" in the pop-up.
+  - **Delete** (same places): only deletes it; it can be added again.
+  - **Block any song, queued or not:** in the "Blocked songs" box below the queue, search
+    YouTube and pick the video (as on the Add page) or paste its link, then press Block. If it's
+    in the queue it's deleted from there too, unless the switch in the pop-up is off. Its title is
+    looked up; if that fails, the list shows the link.
   - **Find a blocked song:** type part of its title, singer, link or reason in "Filter list".
   - **Resize the list:** it starts small; drag the bar under it, double-click the bar to reset.
   - **Reason:** every way of blocking opens a pop-up with a box for a reason (optional, up to 500
@@ -156,10 +157,10 @@ scripts/sample-backend.mjs      Stand-in backend with fake data, for working wit
 
   The box is always shown, with why each song is blocked (too long, or by an admin). Singers who
   try to add one are only told it's blocked, and to talk to an exec or volunteer if they think
-  that's a mistake. Block and Delete are yellow; Delete and block, which does both, is red. Blocks
+  that's a mistake. Block is yellow and Delete is red. Blocks
   are kept in MongoDB (`blocked_song`), so they survive restarts and flushes. Restoring a past
-  session brings back its songs even if they've been blocked since. Routes: `POST /playlist/block`, `POST /playlist/block_link`,
-  `DELETE /playlist/delete_and_block`, `POST /playlist/blocked_note`, `GET` and `DELETE /playlist/blocked` (admin login needed).
+  session brings back its songs even if they've been blocked since. Routes: `POST /playlist/block`, `POST /playlist/block_link`
+  (both take `delete`, off if left out), `POST /playlist/blocked_note`, `GET` and `DELETE /playlist/blocked` (admin login needed).
 
 - **Merging and separating names.** On Admin → Names. A merged name becomes an alternate of the other
   one, and its queued songs move there (see "Combine queues when merging names" above).
@@ -180,7 +181,7 @@ scripts/sample-backend.mjs      Stand-in backend with fake data, for working wit
   and Match, Ignore, Match all and Ignore all.
   - **To go ahead:** press the button named after the action. If it didn't work, the pop-up says why.
   - **To stop:** press Cancel, Escape, or anywhere outside the pop-up.
-  - The red ones (the flushes, deleting a name, Ignore and Ignore all) start on Cancel, so pressing
+  - The red ones (the flushes, deleting a song or a name, Ignore and Ignore all) start on Cancel, so pressing
     Enter by mistake does nothing.
 
 - **Getting around a long page.** On every page except Add, the round ↑ and ↓ buttons in the

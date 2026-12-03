@@ -95,15 +95,15 @@ export default function BlockedSongs({ blocked, failed, onChange }) {
         setBlockTarget(link.url);
     }
 
-    async function block(note) {
+    async function block(note, alsoDelete) {
         const result = await request("block_link", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: blockTarget, note }),
+            body: JSON.stringify({ url: blockTarget, note, delete: alsoDelete }),
         });
         // Unless another link was put there while this one was being blocked.
         setUrl((current) => (normalizeYouTubeUrl(current).url === blockTarget ? "" : current));
-        setMessage(`Blocked "${result.youtube_title}".`);
+        setMessage(`Blocked "${result.youtube_title}"${result.deleted ? " and deleted it from the queue" : ""}.`);
     }
 
     async function saveReason(note) {
@@ -131,7 +131,7 @@ export default function BlockedSongs({ blocked, failed, onChange }) {
         <section className={styles.blocked} id="blocked-songs">
             <h2>Blocked songs</h2>
             <p className={styles.intro}>
-                These can&apos;t be added to the queue. Block a queued song from its &quot;...&quot; menu, or any other one here.
+                These can&apos;t be added to the queue. Block a queued song from its &quot;...&quot; menu, or any song here.
             </p>
             <YouTubeSearch
                 onPick={(video) => {
